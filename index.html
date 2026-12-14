@@ -72,6 +72,10 @@
     #scanPick{display:grid;gap:8px;margin-top:8px}
     #scanPick button{border:0;border-radius:12px;padding:15px;background:#fff;color:#111;font-size:20px;font-weight:900;letter-spacing:1px;cursor:pointer}
     #scanPick button.ghost{background:#333;color:#fff;font-size:13px;letter-spacing:0}
+    .sheet{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:flex-end;justify-content:center;padding:14px;z-index:15}.sheet.show{display:flex}
+    .sheetbox{width:min(520px,100%);display:grid;gap:8px}
+    .sheetbox button{border:0;border-radius:13px;padding:16px;font-size:16px;font-weight:800;background:#fff;color:#222;cursor:pointer}
+    .sheetbox button.cancel{color:var(--red);margin-top:4px}
     @media(min-width:760px){.wrap{padding-top:28px}.logo{width:190px}.panel{min-height:380px}}
   </style>
 </head>
@@ -122,9 +126,17 @@
             <div class="uploadicon">▧</div>
             <strong>เลือกรูปภาพหรือถ่ายจากกล้อง</strong>
             <small>เลือกได้สูงสุด 10 รูปต่อครั้ง · ระบบย่อขนาดรูปก่อนบันทึก</small>
-            <label class="pick">＋ เลือกรูปภาพ
+            <label class="pick" id="photoPick">＋ เลือกรูปภาพ
               <input id="photos" type="file" accept="image/*" multiple onchange="handleFiles(this.files)">
             </label>
+          </div>
+          <input id="cameraInput" class="hidden" type="file" accept="image/*" capture="environment" onchange="handleFiles(this.files);this.value=''">
+          <div class="sheet" id="photoSheet">
+            <div class="sheetbox">
+              <button type="button" id="sheetGallery">🖼️ เลือกรูปจากแกลเลอรี่</button>
+              <button type="button" id="sheetCamera">📷 ถ่ายรูป</button>
+              <button type="button" class="cancel" id="sheetCancel">ยกเลิก</button>
+            </div>
           </div>
           <div class="previews" id="previews"></div>
         </div>
@@ -291,6 +303,20 @@
     document.getElementById('otherSizeField').classList.toggle('hidden',!other);
     document.getElementById('otherSize').required = other;
     if(!other) document.getElementById('otherSize').value = '';
+  }
+
+  // ---- Android: เมนูเลือกแกลเลอรี่ / ถ่ายรูป (iPhone มีเมนูของระบบอยู่แล้ว) ----
+  if(/Android/i.test(navigator.userAgent)){
+    const sheet=document.getElementById('photoSheet');
+    const closeSheet=()=>sheet.classList.remove('show');
+    document.getElementById('photoPick').addEventListener('click',e=>{
+      if(e.target.id==='photos') return;
+      e.preventDefault(); sheet.classList.add('show');
+    });
+    document.getElementById('sheetGallery').onclick=()=>{closeSheet();document.getElementById('photos').click();};
+    document.getElementById('sheetCamera').onclick=()=>{closeSheet();document.getElementById('cameraInput').click();};
+    document.getElementById('sheetCancel').onclick=closeSheet;
+    sheet.onclick=e=>{if(e.target===sheet) closeSheet();};
   }
 
   function handleFiles(fileList){
