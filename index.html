@@ -42,6 +42,19 @@
     .footer{text-align:center;color:#9297a0;font-size:11px;margin-top:24px}
     .hidden{display:none!important}
     .modal{position:fixed;inset:0;background:rgba(0,0,0,.88);display:none;align-items:center;justify-content:center;padding:18px;z-index:10}.modal.show{display:flex}.modal img{max-width:96vw;max-height:92vh;object-fit:contain}.modal button{position:absolute;right:18px;top:18px;background:#fff;border:0;border-radius:50%;width:40px;height:40px;font-size:22px}
+    .bar{height:8px;border-radius:99px;background:#e9eaed;overflow:hidden}
+    .bar>i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--red),#ff4b5c);border-radius:99px;transition:width .2s linear}
+    .bar.prep{margin-top:12px}
+    .jobs{margin-top:18px;display:grid;gap:10px}
+    .job{border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:#fff}
+    .job .top{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+    .job .t{font-weight:900;font-size:14px;overflow-wrap:anywhere}.job .pct{font-size:12px;font-weight:800;color:var(--muted);white-space:nowrap}
+    .job .bar{margin:9px 0 7px}.job .s{font-size:12px;color:var(--muted);line-height:1.5}
+    .job.done .bar>i{background:var(--green)}.job.done .s{color:var(--green)}
+    .job.error .bar>i{background:#a40016}.job.error .s{color:#a40016}
+    .job .acts{display:flex;gap:8px;margin-top:9px}
+    .job .acts button{border:0;border-radius:9px;padding:8px 13px;font-size:12px;font-weight:800;cursor:pointer;background:#222;color:#fff}
+    .job .acts button.ghost{background:#eee;color:#333}
     @media(min-width:760px){.wrap{padding-top:28px}.logo{width:190px}.panel{min-height:380px}}
   </style>
 </head>
@@ -97,7 +110,9 @@
         </div>
         <button class="primary" id="uploadBtn" type="submit">UPLOAD DATA</button>
         <div class="status" id="uploadStatus"></div>
+        <div class="bar prep hidden" id="prepBar"><i></i></div>
       </form>
+      <div class="jobs" id="jobs"></div>
     </section>
 
     <section class="panel hidden" id="searchPanel">
@@ -317,27 +332,92 @@
   function setStatus(id,message,type){
     const el=document.getElementById(id);el.textContent=message;el.className='status '+type;
   }
+  // ---------- คิวอัปโหลดเบื้องหลัง + หลอดสถานะ ----------
+  const jobs=[]; let jobSeq=0, jobRunning=false;
+  function enqueueJob(data){
+    const job={id:++jobSeq,lot:data.lot,size:data.size,payload:{lot:data.lot,size:data.size,images:data.images},
+      count:data.images.length,state:'queued',progress:0};
+    const el=document.createElement('div');el.className='job';
+    el.innerHTML='<div class="top"><div class="t"></div><div class="pct"></div></div><div class="bar"><i></i></div><div class="s"></div><div class="acts"></div>';
+    job.el=el;job.els={t:el.querySelector('.t'),pct:el.querySelector('.pct'),bar:el.querySelector('.bar>i'),s:el.querySelector('.s'),acts:el.querySelector('.acts')};
+    document.getElementById('jobs').prepend(el);
+    jobs.push(job);updateJobEl(job);pumpJobs();
+  }
+  function updateJobEl(job){
+    const x=job.els;
+    x.t.textContent='Lot '+job.lot+' · Size '+job.size+' · '+job.count+' รูป';
+    x.bar.style.width=job.progress+'%';
+    x.pct.textContent=Math.round(job.progress)+'%';
+    job.el.className='job '+(job.state==='done'?'done':job.state==='error'?'error':'');
+    x.acts.innerHTML='';
+    if(job.state==='queued') x.s.textContent='รอคิวอัปโหลด...';
+    else if(job.state==='sending') x.s.textContent=job.progress<90?'กำลังส่งรูปและบันทึกลง Google Drive...':'กำลังบันทึกขั้นสุดท้าย... (อย่าปิดหน้านี้)';
+    else if(job.state==='done'){
+      const r=job.result||{};
+      x.s.textContent='✓ อัปโหลดสำเร็จ'+(r.timestamp?' · '+r.timestamp:'')+(r.replaced?' · แทนที่รูปเดิม '+r.replaced+' รายการ':'');
+      addJobBtn(job,'ซ่อน',true,()=>removeJob(job));
+    }else if(job.state==='error'){
+      x.s.textContent='✗ '+job.error;
+      addJobBtn(job,'ลองใหม่',false,()=>{job.state='queued';job.progress=0;updateJobEl(job);pumpJobs();});
+      addJobBtn(job,'ยกเลิก',true,()=>removeJob(job));
+    }
+  }
+  function addJobBtn(job,label,ghost,fn){
+    const b=document.createElement('button');b.type='button';b.textContent=label;if(ghost)b.className='ghost';b.onclick=fn;job.els.acts.appendChild(b);
+  }
+  function removeJob(job){const i=jobs.indexOf(job);if(i>=0)jobs.splice(i,1);job.el.remove();}
+  function pumpJobs(){
+    if(jobRunning)return;
+    const job=jobs.find(j=>j.state==='queued');
+    if(job)runJob(job);
+  }
+  async function runJob(job){
+    jobRunning=true;job.state='sending';job.progress=2;
+    const t0=Date.now(), est=2500+1500*job.count; // เวลาโดยประมาณ ใช้ขยับหลอด (ฝั่ง Google ไม่ส่งความคืบหน้ากลับมา)
+    const timer=setInterval(()=>{
+      job.progress=Math.min(95,Math.max(job.progress,95*(1-Math.exp(-1.6*(Date.now()-t0)/est))));
+      updateJobEl(job);
+    },150);
+    try{
+      job.result=await apiUpload(job.payload);
+      job.state='done';job.progress=100;job.payload=null; // คืนหน่วยความจำรูป
+    }catch(err){
+      job.state='error';job.error=(err&&err.message)||'อัปโหลดไม่สำเร็จ';
+    }finally{
+      clearInterval(timer);jobRunning=false;updateJobEl(job);pumpJobs();
+    }
+  }
+  window.addEventListener('beforeunload',e=>{
+    if(jobs.some(j=>j.state!=='done')){e.preventDefault();e.returnValue='';}
+  });
+  function setPrep(done,total){
+    const bar=document.getElementById('prepBar');
+    bar.classList.toggle('hidden',done>=total);
+    bar.firstElementChild.style.width=(total?done/total*100:0)+'%';
+  }
+
   async function submitUpload(event){
     event.preventDefault();
     const lot=document.getElementById('lot').value.trim();
     const chosen=document.getElementById('size').value;
     const size=chosen==='OTHER'?document.getElementById('otherSize').value.trim():chosen;
     if(!lot||!size||!selectedFiles.length){setStatus('uploadStatus','กรุณากรอก Lot เลือก Size และเลือกรูปภาพอย่างน้อย 1 รูป','err');return;}
-    const btn=document.getElementById('uploadBtn');btn.disabled=true;btn.textContent='กำลังเตรียมรูปภาพ...';
+    if(!apiReady()){setStatus('uploadStatus','ผู้ดูแลระบบยังไม่ได้ใส่ URL Web App ในไฟล์ index.html','err');return;}
+    const btn=document.getElementById('uploadBtn');btn.disabled=true;
+    const files=selectedFiles.slice();
     try{
-      let doneCount=0;
-      const images=await Promise.all(selectedFiles.map(f=>getCompressed(f).then(r=>{
-        doneCount++;btn.textContent='กำลังเตรียมรูปภาพ '+doneCount+'/'+selectedFiles.length+'...';return r;
+      // รูปส่วนใหญ่ถูกบีบรอไว้ตั้งแต่เลือกรูปแล้ว ขั้นนี้จึงมักเสร็จทันที
+      let done=0;setPrep(0,files.length);btn.textContent='กำลังเตรียมรูปภาพ 0/'+files.length+'...';
+      const images=await Promise.all(files.map(f=>getCompressed(f).then(r=>{
+        done++;setPrep(done,files.length);btn.textContent='กำลังเตรียมรูปภาพ '+done+'/'+files.length+'...';return r;
       })));
-      btn.textContent='กำลังส่งรูป '+images.length+' รูปไปยัง Google Drive...';
-      if(!apiReady()) throw new Error('ผู้ดูแลระบบยังไม่ได้ใส่ URL Web App ในไฟล์ index.html');
-      btn.textContent='กำลัง Upload...';
-      const result=await apiUpload({lot,size,images});
-      setStatus('uploadStatus','บันทึกสำเร็จ! Lot '+result.lot+' · Size '+result.size+' · '+result.count+' รูป'+(result.replaced?' · แทนที่รูปเดิม '+result.replaced+' รายการ':'')+' · '+result.timestamp,'ok');
+      enqueueJob({lot,size,images});
       document.getElementById('uploadForm').reset();selectedFiles=[];compressCache.clear();renderPreviews();toggleOtherSize();updateClock();
-      btn.disabled=false;btn.textContent='UPLOAD DATA';
+      setStatus('uploadStatus','รับงานแล้ว! กำลังอัปโหลดเบื้องหลัง ดูหลอดสถานะด้านล่าง · กรอก Lot ถัดไปได้เลย','ok');
     }catch(error){
-      setStatus('uploadStatus',error.message||'ไม่สามารถเตรียมรูปภาพได้','err');btn.disabled=false;btn.textContent='UPLOAD DATA';
+      setStatus('uploadStatus',error.message||'ไม่สามารถเตรียมรูปภาพได้','err');
+    }finally{
+      setPrep(1,1);btn.disabled=false;btn.textContent='UPLOAD DATA';
     }
   }
   function scheduleSearch(){
