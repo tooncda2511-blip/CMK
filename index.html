@@ -174,53 +174,52 @@
       document.body.appendChild(script);
     });
   }
-  function apiUpload(payload){
+  // ตรวจว่า Lot ถูกบันทึกแล้วหรือยัง (ใช้เป็นแผนสำรองเมื่อ fetch อ่านผลตอบกลับไม่ได้)
+  function verifyUploaded(payload,startedAt){
     return new Promise((resolve,reject)=>{
-      let frame=document.getElementById('cmkUploadFrame');
-      if(!frame){
-        frame=document.createElement('iframe');
-        frame.name='cmkUploadFrame';frame.id='cmkUploadFrame';frame.style.display='none';
-        document.body.appendChild(frame);
-      }
-      const form=document.createElement('form');
-      form.method='POST';form.action=API_URL;form.target='cmkUploadFrame';form.enctype='application/x-www-form-urlencoded';form.style.display='none';
-      const key=document.createElement('input');key.type='hidden';key.name='key';key.value=API_KEY;
-      const data=document.createElement('input');data.type='hidden';data.name='payload';data.value=JSON.stringify(payload);
-      form.append(key,data);document.body.appendChild(form);
-      let finished=false, pollTimer=null, pollCount=0;
-      const startedAt=Date.now();
-      const delays=[2500,4000,6000,8000,10000,12000,15000,18000];
-      const hardTimeout=setTimeout(()=>finishError('ยังไม่ได้รับการยืนยันจาก Google Drive ภายในเวลาที่กำหนด กรุณาเปิด Search ตรวจสอบ Lot ก่อนอัปโหลดซ้ำ'),90000);
-      function cleanup(){clearTimeout(hardTimeout);clearTimeout(pollTimer);window.removeEventListener('message',onMessage);form.remove();}
-      function finishError(message){if(finished)return;finished=true;cleanup();reject(new Error(message));}
-      function finishSuccess(result){if(finished)return;finished=true;cleanup();resolve(result);}
-      function pollVerify(){
-        if(finished)return;
+      const delays=[1500,2500,4000,6000,8000,10000,12000];
+      let pollCount=0;
+      function poll(){
         pollCount++;
         jsonpVerify(payload.lot).then(data=>{
-          if(data && data.error==='unauthorized'){finishError('รหัสเชื่อมต่อไม่ถูกต้อง กรุณาตรวจสอบ API_KEY ใน Code.gs และ index.html');return;}
+          if(data && data.error==='unauthorized'){reject(new Error('รหัสเชื่อมต่อไม่ถูกต้อง กรุณาตรวจสอบ API_KEY ใน Code.gs และ index.html'));return;}
           if(data && data.count>0 && Number(data.latestTimestampMs||0)>=startedAt-1000){
-            finishSuccess({lot:payload.lot,size:data.size||payload.size,count:data.count,replaced:0,timestamp:data.timestamp||'บันทึกแล้ว'});return;
+            resolve({lot:payload.lot,size:data.size||payload.size,count:data.count,replaced:0,timestamp:data.timestamp||'บันทึกแล้ว'});return;
           }
-          if(pollCount>=delays.length){
-            finishError('ยังไม่พบ Lot ใหม่ในฐานข้อมูล กรุณาตรวจสอบ Executions ใน Apps Script ว่ามี Error หรือไม่');return;
-          }
-          pollTimer=setTimeout(pollVerify,delays[pollCount]);
-        }).catch(()=>{
-          if(pollCount>=delays.length){finishError('ส่งคำขอแล้ว แต่ตรวจสอบฐานข้อมูลไม่ได้ กรุณาตรวจสอบการ Deploy Web App');return;}
-          pollTimer=setTimeout(pollVerify,delays[pollCount]);
-        });
+          next();
+        }).catch(next);
       }
-      function onMessage(ev){
-        if(!ev.data || ev.data.type!=='CMK_UPLOAD_RESULT')return;
-        const d=ev.data.data;
-        if(d && d.ok)finishSuccess(d.result);
-        else finishError((d && d.error)||'Google Apps Script แจ้งว่า Upload ไม่สำเร็จ');
+      function next(){
+        if(pollCount>=delays.length){reject(new Error('ยังไม่พบ Lot ใหม่ในฐานข้อมูล กรุณาเปิด Search ตรวจสอบ Lot ก่อนอัปโหลดซ้ำ'));return;}
+        setTimeout(poll,delays[pollCount-1]||delays[0]);
       }
-      window.addEventListener('message',onMessage);
-      try{form.submit();pollTimer=setTimeout(pollVerify,delays[0]);}
-      catch(err){finishError('ไม่สามารถส่งข้อมูลไปยัง Google Apps Script ได้: '+err.message);}
+      setTimeout(poll,delays[0]);
     });
+  }
+  // ส่งแบบ fetch (text/plain = ไม่มี preflight) แล้วรับผลทันทีที่เซิร์ฟเวอร์ทำเสร็จ ไม่ต้องรอ polling
+  async function apiUpload(payload){
+    const startedAt=Date.now();
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),120000);
+    let reply=null;
+    try{
+      const res=await fetch(API_URL,{
+        method:'POST',
+        headers:{'Content-Type':'text/plain;charset=utf-8'},
+        body:JSON.stringify({key:API_KEY,payload:payload}),
+        signal:controller.signal
+      });
+      reply=await res.json();
+    }catch(err){
+      reply=null; // เชื่อมต่อ/อ่านผลไม่ได้ -> ไปตรวจสอบในฐานข้อมูลแทน
+    }finally{
+      clearTimeout(timer);
+    }
+    if(reply){
+      if(reply.ok) return reply.result;
+      throw new Error(reply.error||'Google Apps Script แจ้งว่า Upload ไม่สำเร็จ');
+    }
+    return verifyUploaded(payload,startedAt);
   }
 
   let selectedFiles = [];
@@ -252,6 +251,7 @@
     selectedFiles = selectedFiles.concat(incoming).slice(0,10);
     document.getElementById('photos').value = '';
     renderPreviews();
+    selectedFiles.forEach(f=>getCompressed(f)); // เริ่มบีบอัดทันที ไม่รอกดปุ่ม Upload
   }
   function renderPreviews(){
     const box = document.getElementById('previews'); box.innerHTML = '';
@@ -259,31 +259,60 @@
       const url = URL.createObjectURL(file);
       const item = document.createElement('div'); item.className='preview';
       const img = document.createElement('img'); img.src=url; img.alt=file.name;
-      const remove = document.createElement('button'); remove.type='button'; remove.textContent='×'; remove.onclick=()=>{selectedFiles.splice(index,1);renderPreviews();};
+      const remove = document.createElement('button'); remove.type='button'; remove.textContent='×'; remove.onclick=()=>{compressCache.delete(file);selectedFiles.splice(index,1);renderPreviews();};
       item.append(img,remove); box.appendChild(item);
     });
   }
-  function compressImage(file){
+  // ---- บีบอัดรูป ----
+  const IMG_MAX = 1400;      // ด้านยาวสุด (px) ลดลง = เล็กและเร็วขึ้น แต่ตัวหนังสือเล็กอาจอ่านยากขึ้น
+  const IMG_QUALITY = 0.7;   // คุณภาพ JPEG 0-1
+  const compressCache = new Map(); // File -> Promise ผลบีบอัด (บีบรอไว้ตั้งแต่เลือกรูป)
+  const compressQueue = []; let compressActive = 0;
+  function pumpCompress(){
+    while(compressActive<2 && compressQueue.length){
+      const job=compressQueue.shift(); compressActive++;
+      job.task().then(job.res,job.rej).finally(()=>{compressActive--;pumpCompress();});
+    }
+  }
+  function getCompressed(file){
+    if(!compressCache.has(file)){
+      const p=new Promise((res,rej)=>{compressQueue.push({task:()=>compressImage(file),res,rej});pumpCompress();});
+      p.catch(()=>{});
+      compressCache.set(file,p);
+    }
+    return compressCache.get(file);
+  }
+  function loadImageEl(file){
     return new Promise((resolve,reject)=>{
-      if(!file.type.startsWith('image/')) return reject(new Error(file.name+' ไม่ใช่ไฟล์รูปภาพ'));
-      const reader = new FileReader();
-      reader.onerror=()=>reject(new Error('อ่านไฟล์ '+file.name+' ไม่สำเร็จ'));
-      reader.onload=()=>{
-        const img=new Image();
-        img.onerror=()=>reject(new Error('เปิดรูป '+file.name+' ไม่สำเร็จ'));
-        img.onload=()=>{
-          const max=1600, scale=Math.min(1,max/Math.max(img.width,img.height));
-          const canvas=document.createElement('canvas'); canvas.width=Math.round(img.width*scale); canvas.height=Math.round(img.height*scale);
-          canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);
-          canvas.toBlob(blob=>{
-            if(!blob) return reject(new Error('บีบอัดรูปไม่สำเร็จ'));
-            const fr=new FileReader(); fr.onload=()=>resolve({name:file.name.replace(/\.[^.]+$/,'')+'.jpg',mimeType:'image/jpeg',data:fr.result.split(',')[1]}); fr.onerror=()=>reject(new Error('เตรียมรูปไม่สำเร็จ')); fr.readAsDataURL(blob);
-          },'image/jpeg',0.72);
-        };
-        img.src=reader.result;
-      };
-      reader.readAsDataURL(file);
+      const url=URL.createObjectURL(file), img=new Image();
+      img.onload=()=>{URL.revokeObjectURL(url);resolve(img);};
+      img.onerror=()=>{URL.revokeObjectURL(url);reject(new Error('เปิดรูป '+file.name+' ไม่สำเร็จ'));};
+      img.src=url;
     });
+  }
+  async function compressImage(file){
+    if(!file.type.startsWith('image/')) throw new Error(file.name+' ไม่ใช่ไฟล์รูปภาพ');
+    let src;
+    try{ src=await createImageBitmap(file,{imageOrientation:'from-image'}); }
+    catch(e){ src=await loadImageEl(file); }
+    const w0=src.naturalWidth||src.width, h0=src.naturalHeight||src.height;
+    const scale=Math.min(1,IMG_MAX/Math.max(w0,h0));
+    const canvas=document.createElement('canvas');
+    canvas.width=Math.round(w0*scale); canvas.height=Math.round(h0*scale);
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='#fff'; ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.drawImage(src,0,0,canvas.width,canvas.height);
+    if(src.close) src.close();
+    const blob=await new Promise(r=>canvas.toBlob(r,'image/jpeg',IMG_QUALITY));
+    canvas.width=canvas.height=0; // คืนหน่วยความจำ (สำคัญบนมือถือ)
+    if(!blob) throw new Error('บีบอัดรูปไม่สำเร็จ');
+    const data=await new Promise((resolve,reject)=>{
+      const fr=new FileReader();
+      fr.onload=()=>resolve(fr.result.split(',')[1]);
+      fr.onerror=()=>reject(new Error('เตรียมรูปไม่สำเร็จ'));
+      fr.readAsDataURL(blob);
+    });
+    return {name:file.name.replace(/\.[^.]+$/,'')+'.jpg',mimeType:'image/jpeg',data:data};
   }
   function setStatus(id,message,type){
     const el=document.getElementById(id);el.textContent=message;el.className='status '+type;
@@ -296,21 +325,16 @@
     if(!lot||!size||!selectedFiles.length){setStatus('uploadStatus','กรุณากรอก Lot เลือก Size และเลือกรูปภาพอย่างน้อย 1 รูป','err');return;}
     const btn=document.getElementById('uploadBtn');btn.disabled=true;btn.textContent='กำลังเตรียมรูปภาพ...';
     try{
-      const images=[];
-      // Compress in small batches to reduce waiting time without overloading mobile memory.
-      const batchSize=3;
-      for(let i=0;i<selectedFiles.length;i+=batchSize){
-        const batch=selectedFiles.slice(i,i+batchSize);
-        btn.textContent='กำลังเตรียมรูปภาพ '+Math.min(i+batch.length,selectedFiles.length)+'/'+selectedFiles.length+'...';
-        const compressed=await Promise.all(batch.map(file=>compressImage(file)));
-        images.push(...compressed);
-      }
+      let doneCount=0;
+      const images=await Promise.all(selectedFiles.map(f=>getCompressed(f).then(r=>{
+        doneCount++;btn.textContent='กำลังเตรียมรูปภาพ '+doneCount+'/'+selectedFiles.length+'...';return r;
+      })));
       btn.textContent='กำลังส่งรูป '+images.length+' รูปไปยัง Google Drive...';
       if(!apiReady()) throw new Error('ผู้ดูแลระบบยังไม่ได้ใส่ URL Web App ในไฟล์ index.html');
       btn.textContent='กำลัง Upload...';
       const result=await apiUpload({lot,size,images});
       setStatus('uploadStatus','บันทึกสำเร็จ! Lot '+result.lot+' · Size '+result.size+' · '+result.count+' รูป'+(result.replaced?' · แทนที่รูปเดิม '+result.replaced+' รายการ':'')+' · '+result.timestamp,'ok');
-      document.getElementById('uploadForm').reset();selectedFiles=[];renderPreviews();toggleOtherSize();updateClock();
+      document.getElementById('uploadForm').reset();selectedFiles=[];compressCache.clear();renderPreviews();toggleOtherSize();updateClock();
       btn.disabled=false;btn.textContent='UPLOAD DATA';
     }catch(error){
       setStatus('uploadStatus',error.message||'ไม่สามารถเตรียมรูปภาพได้','err');btn.disabled=false;btn.textContent='UPLOAD DATA';
