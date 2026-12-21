@@ -25,7 +25,7 @@
     .uploadbox{border:1.5px dashed #c8cbd1;border-radius:14px;padding:22px;text-align:center;background:#fafafa}
     .uploadbox strong{display:block;margin:8px 0 4px}.uploadbox small{color:var(--muted)}
     .uploadicon{font-size:30px;color:var(--red)}.pick{display:inline-block;margin-top:14px;background:#222;color:#fff;border-radius:9px;padding:11px 17px;font-size:13px;font-weight:700;cursor:pointer}
-    .pick input{display:none}.previews{display:grid;grid-template-columns:repeat(auto-fill,minmax(105px,1fr));gap:10px;margin-top:14px}
+    .pickrow{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}.pickrow .pick{margin-top:14px}.pick input{display:none}.previews{display:grid;grid-template-columns:repeat(auto-fill,minmax(105px,1fr));gap:10px;margin-top:14px}
     .preview{position:relative}.preview img{width:100%;height:110px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
     .preview button{position:absolute;right:5px;top:5px;border:0;border-radius:50%;width:25px;height:25px;background:#111;color:#fff;cursor:pointer}
     .primary{width:100%;border:0;border-radius:12px;padding:15px;background:linear-gradient(135deg,var(--red),var(--red2));color:#fff;font-size:15px;font-weight:900;cursor:pointer}
@@ -157,9 +157,14 @@
             <div class="uploadicon">▧</div>
             <strong>เลือกรูปภาพหรือถ่ายจากกล้อง</strong>
             <small>เลือกได้สูงสุด 10 รูปต่อครั้ง · ระบบย่อขนาดรูปก่อนบันทึก</small>
-            <label class="pick">＋ เลือกรูปภาพ
-              <input id="photos" type="file" accept="image/*" multiple onchange="handleFiles(this.files)">
-            </label>
+            <div class="pickrow">
+              <label class="pick">📷 ถ่ายรูป
+                <input id="photoCam" type="file" accept="image/*" capture="environment" onchange="handleFiles(this.files);this.value=''">
+              </label>
+              <label class="pick">🖼️ เลือกจากแกลเลอรี
+                <input id="photos" type="file" accept="image/*" multiple onchange="handleFiles(this.files)">
+              </label>
+            </div>
           </div>
           <div class="previews" id="previews"></div>
         </div>
